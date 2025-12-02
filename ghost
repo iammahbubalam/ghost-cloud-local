@@ -115,7 +115,6 @@ list_flavors() {
         echo "CPU (CPU-optimized):"
         echo "  cpu.medium  4 vCPU, 4096MB RAM, 60GB - Compute workloads"
         echo "  cpu.large   8 vCPU, 8192MB RAM, 120GB - Video encoding, ML"
-        
         echo ""
         echo "💡 Tip: Install 'yq' for dynamic parsing: sudo snap install yq"
     fi

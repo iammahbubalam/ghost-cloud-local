@@ -45,6 +45,8 @@ resource "libvirt_domain" "instance" {
   memory = var.memory
   vcpu   = var.vcpu
 
+  # autostart = true
+
   cloudinit = libvirt_cloudinit_disk.init.id
 
   network_interface {
