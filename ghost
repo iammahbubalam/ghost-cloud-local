@@ -2,7 +2,7 @@
 # Ghost Cloud - Command Line Interface
 # Complete VM management tool
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TERRAFORM_DIR="$SCRIPT_DIR/terraform"
 ENV_DIR="$SCRIPT_DIR/environments"
@@ -55,6 +55,7 @@ Examples:
   ghost create web-1 --flavor compute.medium --template nginx
   ghost ssh web-1                    # Login with password: ubuntu
   ghost inject-key web-1             # Inject SSH key for passwordless access
+  ghost monitor                      # View real-time dashboard
   ghost list
   ghost env staging
   ghost status
@@ -64,7 +65,8 @@ Workflow:
   2. Wait 30-40 seconds for boot
   3. Login with password: ghost ssh <name>  (password: ubuntu)
   4. Inject SSH key: ghost inject-key <name>
-  5. Logout and SSH again (now passwordless)
+  5. Monitor: ghost monitor
+  6. Logout and SSH again (now passwordless)
 
 Environment: $CURRENT_ENV
 For more info: cat docs/QUICKSTART.md

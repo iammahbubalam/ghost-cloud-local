@@ -31,6 +31,8 @@ A production-ready private cloud platform for managing VMs on your local infrast
 ./ghost create <name>      # Create VM
 ./ghost list               # List VMs
 ./ghost ssh <name>         # SSH into VM
+./ghost inject-key <name>  # Inject SSH key (after first login)
+./ghost monitor            # Real-time dashboard
 ./ghost status             # System status
 ./ghost backup             # Backup VMs
 ```
@@ -73,7 +75,7 @@ See [docs/runbooks/troubleshooting.md](docs/runbooks/troubleshooting.md) for com
 
 **CLI & Usability**
 
-- **`ghost` CLI**: Full management (`create`, `ssh`, `start`, `stop`, `delete`, `inject-key`)
+- **`ghost` CLI**: Full management (`create`, `ssh`, `start`, `stop`, `delete`, `inject-key`, `monitor`)
 - **Interactive Mode**: Wizard-style VM creation
 - **Helper Libraries**: Modularized logic (`lib/common.sh`, `lib/terraform.sh`, `lib/interactive.sh`)
 
@@ -82,6 +84,10 @@ See [docs/runbooks/troubleshooting.md](docs/runbooks/troubleshooting.md) for com
 - **Instance Flavors**: 12 types (Burstable, Compute, Memory, CPU)
 - **Templates**: 6 ready-to-use stacks (nginx, docker, nodejs, python, postgres, blank)
 - **Cloud-Init**: Automated provisioning with password auth fallback
+
+**Operations & Reliability**
+
+- **Real-time Monitoring**: Live TUI dashboard for resource usage (`ghost monitor`)
 
 **Documentation**
 
@@ -93,7 +99,6 @@ See [docs/runbooks/troubleshooting.md](docs/runbooks/troubleshooting.md) for com
 **Operations & Reliability**
 
 - **Scheduled Backups**: Cron jobs for automatic daily/weekly backups
-- **Real-time Monitoring**: Live TUI dashboard for resource usage
 - **State Backup**: Automated backup of Terraform state files
 
 **Advanced Networking**
@@ -113,15 +118,6 @@ See [docs/runbooks/troubleshooting.md](docs/runbooks/troubleshooting.md) for com
 _Suggestions for improving reliability and operability at the current scale:_
 
 1.  **Reliability**: Implement **Scheduled Backups**. Currently, backups are manual. A simple cron job running `backup-vms.sh` nightly is a high-leverage win for data safety.
-2.  **Observability**: The current `status` command is static. A **TUI Dashboard** (using `watch` or a simple Go binary) monitoring `virsh domstats` would provide immediate visibility into "noisy neighbor" issues.
-3.  **Security**: `cloud-init` currently uses plain-text passwords. Switching to **Hashed Passwords** (using `mkpasswd`) in the Terraform template would significantly harden the initial boot process.
-4.  **Infrastructure**: Terraform state is local. While fine for a single user, backing up the `terraform.tfstate` file alongside VM backups is critical to prevent "orphaned" resources if the state is lost.
+2.  **Security**: `cloud-init` currently uses plain-text passwords. Switching to **Hashed Passwords** (using `mkpasswd`) in the Terraform template would significantly harden the initial boot process.
+3.  **Infrastructure**: Terraform state is local. While fine for a single user, backing up the `terraform.tfstate` file alongside VM backups is critical to prevent "orphaned" resources if the state is lost.
 
-
-1. 🧪 Automated Integration Tests (The "L9" Choice)
-Problem: Right now, you manually test if ghost create works. If you break something, you won't know until you try it. Solution: Create a tests/integration.sh script that:
-
-Creates a test VM.
-Waits for boot.
-SSHs in and runs a command (e.g., uptime).
-Deletes the VM. Why: This gives you confidence to refactor and move fast.
