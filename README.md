@@ -116,3 +116,12 @@ _Suggestions for improving reliability and operability at the current scale:_
 2.  **Observability**: The current `status` command is static. A **TUI Dashboard** (using `watch` or a simple Go binary) monitoring `virsh domstats` would provide immediate visibility into "noisy neighbor" issues.
 3.  **Security**: `cloud-init` currently uses plain-text passwords. Switching to **Hashed Passwords** (using `mkpasswd`) in the Terraform template would significantly harden the initial boot process.
 4.  **Infrastructure**: Terraform state is local. While fine for a single user, backing up the `terraform.tfstate` file alongside VM backups is critical to prevent "orphaned" resources if the state is lost.
+
+
+1. 🧪 Automated Integration Tests (The "L9" Choice)
+Problem: Right now, you manually test if ghost create works. If you break something, you won't know until you try it. Solution: Create a tests/integration.sh script that:
+
+Creates a test VM.
+Waits for boot.
+SSHs in and runs a command (e.g., uptime).
+Deletes the VM. Why: This gives you confidence to refactor and move fast.

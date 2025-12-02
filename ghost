@@ -40,6 +40,7 @@ Commands:
   inject-key <name>   Inject your SSH key into VM (after first login)
   start <name>        Start a stopped instance
   stop <name>         Stop a running instance
+  monitor             Show real-time dashboard
   delete <name>       Delete an instance
   
   env [name]          Show or switch environment (dev/staging/prod)
@@ -219,12 +220,29 @@ create_instance() {
     cd "$TERRAFORM_DIR"
     tf_init
     
+    # Update instances.auto.tfvars.json using jq
+    local json_file="$ENV_DIR/$CURRENT_ENV/instances.auto.tfvars.json"
+    
+    # Create file if not exists
+    if [ ! -f "$json_file" ]; then
+        echo '{"instances":{}}' > "$json_file"
+    fi
+    
+    # Add new instance to JSON
+    local tmp_file=$(mktemp)
+    jq --arg name "$name" \
+       --arg vcpu "$vcpu" \
+       --arg memory "$memory" \
+       --arg disk "$disk" \
+       --arg template "$template" \
+       '.instances[$name] = {vcpu: $vcpu|tonumber, memory: $memory|tonumber, disk_size: $disk|tonumber, template: $template, network: "default"}' \
+       "$json_file" > "$tmp_file" && mv "$tmp_file" "$json_file"
+       
     # Create instance using Terraform
     echo "Launching VM..."
-    # We use direct terraform apply here instead of tf_apply wrapper to pass specific vars
     terraform apply \
         -var-file="$ENV_DIR/$CURRENT_ENV/terraform.tfvars" \
-        -var="instances={\"$name\"={vcpu=$vcpu,memory=$memory,disk_size=$disk,template=\"$template\",network=\"default\"}}" \
+        -var-file="$json_file" \
         -auto-approve
     
     if [ $? -eq 0 ]; then
@@ -342,10 +360,19 @@ delete_instance() {
     cd "$TERRAFORM_DIR"
     
     echo "Deleting instance: $name..."
-    # Use direct terraform destroy to pass specific vars/targets
-    terraform destroy \
+    
+    # Update JSON file to remove instance
+    local json_file="$ENV_DIR/$CURRENT_ENV/instances.auto.tfvars.json"
+    
+    if [ -f "$json_file" ]; then
+        local tmp_file=$(mktemp)
+        jq --arg name "$name" 'del(.instances[$name])' "$json_file" > "$tmp_file" && mv "$tmp_file" "$json_file"
+    fi
+    
+    # Apply changes (Terraform will destroy the removed resource)
+    terraform apply \
         -var-file="$ENV_DIR/$CURRENT_ENV/terraform.tfvars" \
-        -target="module.instances[\"$name\"]" \
+        -var-file="$json_file" \
         -auto-approve
     
     if [ $? -eq 0 ]; then
@@ -445,6 +472,9 @@ case "$1" in
         ;;
     stop)
         stop_instance "$2"
+        ;;
+    monitor)
+        "$SCRIPT_DIR/scripts/monitoring/dashboard.sh"
         ;;
     delete|rm)
         delete_instance "$2"
