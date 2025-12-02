@@ -1,0 +1,75 @@
+# Instance Flavors - AWS EC2-like instance types
+
+# Burstable series (variable performance, cost-effective)
+burstable:
+  nano.micro:
+    vcpu: 1
+    memory: 512
+    disk: 10
+    description: "Minimal workloads, low traffic sites"
+  
+  nano.small:
+    vcpu: 1
+    memory: 1024
+    disk: 20
+    description: "Development, testing, small apps"
+  
+  nano.medium:
+    vcpu: 2
+    memory: 2048
+    disk: 30
+    description: "Small production applications"
+
+# Compute series (balanced CPU/RAM)
+compute:
+  compute.small:
+    vcpu: 2
+    memory: 4096
+    disk: 40
+    description: "General purpose workloads"
+  
+  compute.medium:
+    vcpu: 4
+    memory: 8192
+    disk: 80
+    description: "Web servers, APIs, microservices"
+  
+  compute.large:
+    vcpu: 8
+    memory: 16384
+    disk: 160
+    description: "Large applications, multi-tier apps"
+
+# Memory series (RAM-optimized)
+memory:
+  memory.medium:
+    vcpu: 2
+    memory: 8192
+    disk: 40
+    description: "Databases, caching servers"
+  
+  memory.large:
+    vcpu: 4
+    memory: 16384
+    disk: 80
+    description: "Large databases, Redis, Memcached"
+  
+  memory.xlarge:
+    vcpu: 8
+    memory: 32768
+    disk: 160
+    description: "In-memory databases, big data"
+
+# CPU series (CPU-optimized)
+cpu:
+  cpu.medium:
+    vcpu: 4
+    memory: 4096
+    disk: 60
+    description: "Compute-heavy workloads"
+  
+  cpu.large:
+    vcpu: 8
+    memory: 8192
+    disk: 120
+    description: "Video encoding, ML training, batch processing"

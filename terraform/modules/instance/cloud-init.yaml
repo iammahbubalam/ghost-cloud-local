@@ -1,0 +1,27 @@
+#cloud-config
+# Initial VM configuration with password authentication
+# Use: ghost inject-key <vm-name> to add SSH keys after first login
+hostname: ${instance_name}
+manage_etc_hosts: true
+
+# Enable password authentication (ubuntu:ubuntu)
+users:
+  - name: ubuntu
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    lock_passwd: false
+chpasswd:
+  expire: false
+  list: |
+    ubuntu:ubuntu
+ssh_pwauth: true
+# Write template script to file
+write_files:
+  - path: /tmp/setup.sh
+    permissions: "0755"
+    content: |
+      ${indent(6, template_script)}
+
+# Run template setup script
+runcmd:
+  - [bash, -c, "/tmp/setup.sh | tee /var/log/setup.log"]

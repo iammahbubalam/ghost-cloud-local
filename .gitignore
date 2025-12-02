@@ -1,0 +1,26 @@
+# Runtime data
+data/
+!data/.gitkeep
+
+# Terraform
+terraform/.terraform/
+terraform/*.tfstate*
+terraform/.terraform.lock.hcl
+**/.terraform/
+**/*.tfstate*
+
+# Images
+*.qcow2
+*.iso
+
+# Logs
+*.log
+
+# Secrets
+*.pem
+*.key
+!*.pub
+
+# OS
+.DS_Store
+Thumbs.db

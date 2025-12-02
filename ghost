@@ -1,0 +1,458 @@
+#!/bin/bash
+# Ghost Cloud - Command Line Interface
+# Complete VM management tool
+
+VERSION="1.0.0"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TERRAFORM_DIR="$SCRIPT_DIR/terraform"
+ENV_DIR="$SCRIPT_DIR/environments"
+FLAVORS_FILE="$SCRIPT_DIR/flavors.yaml"
+CURRENT_ENV_FILE="$SCRIPT_DIR/data/.current_env"
+LOG_FILE="$SCRIPT_DIR/data/logs/cloud.log"
+
+# Ensure data directories exist
+mkdir -p "$SCRIPT_DIR/data/"{state,logs,backups/{daily,weekly}}
+
+# Load helper libraries
+source "$SCRIPT_DIR/lib/common.sh"
+source "$SCRIPT_DIR/lib/terraform.sh"
+source "$SCRIPT_DIR/lib/interactive.sh"
+
+# Load current environment (default: dev)
+if [ -f "$CURRENT_ENV_FILE" ]; then
+    CURRENT_ENV=$(cat "$CURRENT_ENV_FILE")
+else
+    CURRENT_ENV="dev"
+    echo "$CURRENT_ENV" > "$CURRENT_ENV_FILE"
+fi
+
+# Show help
+show_help() {
+    cat <<EOF
+👻 Ghost Cloud CLI v$VERSION
+
+Usage: ghost <command> [options]
+
+Commands:
+  create <name>       Create a new VM instance (interactive if no args)
+  list                List all instances
+  ssh <name>          SSH into an instance (password: ubuntu)
+  inject-key <name>   Inject your SSH key into VM (after first login)
+  start <name>        Start a stopped instance
+  stop <name>         Stop a running instance
+  delete <name>       Delete an instance
+  
+  env [name]          Show or switch environment (dev/staging/prod)
+  flavors             List available instance flavors
+  templates           List available templates
+  status              Show system status
+  
+  help                Show this help message
+  version             Show version
+
+Examples:
+  ghost create web-1 --flavor compute.medium --template nginx
+  ghost ssh web-1                    # Login with password: ubuntu
+  ghost inject-key web-1             # Inject SSH key for passwordless access
+  ghost list
+  ghost env staging
+  ghost status
+
+Workflow:
+  1. Create VM: ghost create <name> --flavor <flavor> --template <template>
+  2. Wait 30-40 seconds for boot
+  3. Login with password: ghost ssh <name>  (password: ubuntu)
+  4. Inject SSH key: ghost inject-key <name>
+  5. Logout and SSH again (now passwordless)
+
+Environment: $CURRENT_ENV
+For more info: cat docs/QUICKSTART.md
+EOF
+}
+
+# Show version
+show_version() {
+    echo "Ghost Cloud v$VERSION"
+}
+
+# List flavors
+list_flavors() {
+    echo "========================================  "
+    echo "Available Instance Flavors"
+    echo "========================================"
+    echo ""
+    
+    if command -v yq &> /dev/null; then
+        yq eval '. | to_entries | .[] | .key as $series | .value | to_entries | .[] | "\($series).\(.key)  \(.value.vcpu) vCPU, \(.value.memory)MB RAM, \(.value.disk)GB disk - \(.value.description)"' "$FLAVORS_FILE"
+    else
+        # Fallback: simple grep/awk parsing
+        echo "BURSTABLE (Variable performance):"
+        grep -A 15 "^burstable:" "$FLAVORS_FILE" | grep -E "^\s+[a-z]+\.(micro|small|medium):" | while read line; do
+            flavor=$(echo "$line" | sed 's/://g' | awk '{print $1}')
+            vcpu=$(grep -A 1 "$line" "$FLAVORS_FILE" | grep "vcpu:" | awk '{print $2}')
+            memory=$(grep -A 2 "$line" "$FLAVORS_FILE" | grep "memory:" | awk '{print $2}')
+            disk=$(grep -A 3 "$line" "$FLAVORS_FILE" | grep "disk:" | awk '{print $2}')
+            desc=$(grep -A 4 "$line" "$FLAVORS_FILE" | grep "description:" | cut -d'"' -f2)
+            echo "  burstable.$flavor  $vcpu vCPU, ${memory}MB RAM, ${disk}GB - $desc"
+        done
+        
+        echo ""
+        echo "COMPUTE (Balanced CPU/RAM):"
+        echo "  compute.small   2 vCPU, 4096MB RAM, 40GB - General purpose"
+        echo "  compute.medium  4 vCPU, 8192MB RAM, 80GB - Web servers, APIs"
+        echo "  compute.large   8 vCPU, 16384MB RAM, 160GB - Large applications"
+        
+        echo ""
+        echo "MEMORY (RAM-optimized):"
+        echo "  memory.medium   2 vCPU, 8192MB RAM, 40GB - Databases"
+        echo "  memory.large    4 vCPU, 16384MB RAM, 80GB - Large databases"
+        echo "  memory.xlarge   8 vCPU, 32768MB RAM, 160GB - In-memory DBs"
+        
+        echo ""
+        echo "CPU (CPU-optimized):"
+        echo "  cpu.medium  4 vCPU, 4096MB RAM, 60GB - Compute workloads"
+        echo "  cpu.large   8 vCPU, 8192MB RAM, 120GB - Video encoding, ML"
+        
+        echo ""
+        echo "💡 Tip: Install 'yq' for dynamic parsing: sudo snap install yq"
+    fi
+}
+
+# List templates
+list_templates() {
+    echo "========================================  "
+    echo "Available Templates"
+    echo "========================================"
+    
+    for template in "$SCRIPT_DIR/templates"/*.sh; do
+        basename=$(basename "$template" .sh)
+        echo "- $basename"
+    done
+}
+
+# Switch environment
+switch_env() {
+    local env=$1
+    if [ -z "$env" ]; then
+        echo "Current environment: $CURRENT_ENV"
+        echo ""
+        echo "Available environments:"
+        echo "  - dev (development)"
+        echo "  - staging (pre-production)"
+        echo "  - prod (production)"
+        return
+    fi
+    
+    if [ ! -d "$ENV_DIR/$env" ]; then
+        fail "Environment '$env' not found. Available: dev, staging, prod"
+    fi
+    
+    echo "$env" > "$CURRENT_ENV_FILE"
+    success "Switched to environment: $env"
+    log "Switched to environment: $env"
+}
+
+# Create instance
+create_instance() {
+    local name=$1
+    shift
+    
+    # Interactive mode if no arguments
+    if [ -z "$name" ]; then
+        menu_create_vm
+        return
+    fi
+    
+    # Parse options
+    local flavor="nano.small"  # default
+    local template="blank"     # default
+    
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --flavor)
+                flavor="$2"
+                shift 2
+                ;;
+            --template)
+                template="$2"
+                shift 2
+                ;;
+            *)
+                fail "Unknown option: $1"
+                ;;
+        esac
+    done
+    
+    # Parse flavor (format: series.size)
+    local series=$(echo "$flavor" | cut -d. -f1)
+    local size=$(echo "$flavor" | cut -d. -f2)
+    
+    # Get flavor specs using yq or fallback
+    local vcpu memory disk
+    if command -v yq &> /dev/null; then
+        vcpu=$(yq eval ".$series.$size.vcpu" "$FLAVORS_FILE")
+        memory=$(yq eval ".$series.$size.memory" "$FLAVORS_FILE")
+        disk=$(yq eval ".$series.$size.disk" "$FLAVORS_FILE")
+    else
+        # Fallback defaults
+        vcpu=1
+        memory=1024
+        disk=20
+    fi
+    
+    if [ "$vcpu" == "null" ] || [ -z "$vcpu" ]; then
+        fail "Invalid flavor: $flavor. Run 'ghost flavors' to see available flavors"
+    fi
+    
+    # Check template exists
+    if [ ! -f "$SCRIPT_DIR/templates/$template.sh" ]; then
+        fail "Template '$template' not found. Run 'ghost templates' to see available templates"
+    fi
+    
+    echo "Creating instance: $name"
+    echo "  Flavor: $flavor ($vcpu vCPU, ${memory}MB RAM, ${disk}GB disk)"
+    echo "  Template: $template"
+    echo "  Environment: $CURRENT_ENV"
+    echo ""
+    
+    # Initialize Terraform if needed
+    cd "$TERRAFORM_DIR"
+    tf_init
+    
+    # Create instance using Terraform
+    echo "Launching VM..."
+    # We use direct terraform apply here instead of tf_apply wrapper to pass specific vars
+    terraform apply \
+        -var-file="$ENV_DIR/$CURRENT_ENV/terraform.tfvars" \
+        -var="instances={\"$name\"={vcpu=$vcpu,memory=$memory,disk_size=$disk,template=\"$template\",network=\"default\"}}" \
+        -auto-approve
+    
+    if [ $? -eq 0 ]; then
+        echo ""
+        success "Instance '$name' created successfully!"
+        
+        # Get IP
+        local ip=$(tf_get_vm_ip "$name")
+        if [ -z "$ip" ] || [ "$ip" == "null" ]; then ip="pending"; fi
+        
+        echo "   IP: $ip"
+        echo "   SSH: ghost ssh $name"
+        
+        log "Created instance: $name (flavor: $flavor, template: $template)"
+    else
+        log "Failed to create instance: $name"
+        fail "Failed to create instance"
+    fi
+}
+
+# Get VM IP (from Terraform state or virsh)
+get_vm_ip() {
+    local name=$1
+    local ip=""
+    
+    # Try Terraform output first (using helper)
+    ip=$(tf_get_vm_ip "$name")
+    
+    # If not in Terraform state, get from virsh
+    if [ -z "$ip" ] || [ "$ip" == "null" ]; then
+        ip=$(virsh domifaddr "$name" 2>/dev/null | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | head -1)
+    fi
+    
+    echo "$ip"
+}
+
+# List instances
+list_instances() {
+    cd "$TERRAFORM_DIR"
+    
+    echo "========================================"
+    echo "Instance List (Environment: $CURRENT_ENV)"
+    echo "========================================"
+    
+    # Get all VMs from virsh
+    local vms=$(virsh list --all --name)
+    
+    if [ -z "$vms" ]; then
+        echo "No instances found. Create one with: ghost create <name>"
+        return
+    fi
+    
+    for vm in $vms; do
+        if [ -n "$vm" ]; then
+            local state=$(virsh domstate "$vm" 2>/dev/null)
+            local ip=$(get_vm_ip "$vm") # Use local helper wrapper
+            
+            if [ -z "$ip" ]; then
+                ip="pending"
+            fi
+            
+            echo "- $vm: $ip ($state)"
+        fi
+    done
+}
+
+# SSH into instance
+ssh_instance() {
+    local name=$1
+    
+    if [ -z "$name" ]; then
+        fail "Instance name required. Usage: ghost ssh <name>"
+    fi
+    
+    # Check if VM exists
+    if ! virsh dominfo "$name" &>/dev/null; then
+        echo "❌ Instance '$name' not found"
+        echo ""
+        echo "Available instances:"
+        list_instances
+        exit 1
+    fi
+    
+    # Check if VM is running
+    local state=$(virsh domstate "$name")
+    if [ "$state" != "running" ]; then
+        fail "Instance '$name' is not running (state: $state). Start it with: ghost start $name"
+    fi
+    
+    # Get IP
+    local ip=$(get_vm_ip "$name")
+    
+    if [ -z "$ip" ]; then
+        fail "Instance '$name' has no IP address yet. VM might still be booting. Wait 30 seconds and try again."
+    fi
+    
+    echo "Connecting to $name ($ip)..."
+    ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ubuntu@$ip
+}
+
+# Delete instance
+delete_instance() {
+    local name=$1
+    
+    if [ -z "$name" ]; then
+        fail "Instance name required. Usage: ghost delete <name>"
+    fi
+    
+    echo "⚠️  WARNING: This will permanently delete instance '$name'"
+    if ! confirm "Are you sure?"; then
+        echo "Cancelled"
+        exit 0
+    fi
+    
+    cd "$TERRAFORM_DIR"
+    
+    echo "Deleting instance: $name..."
+    # Use direct terraform destroy to pass specific vars/targets
+    terraform destroy \
+        -var-file="$ENV_DIR/$CURRENT_ENV/terraform.tfvars" \
+        -target="module.instances[\"$name\"]" \
+        -auto-approve
+    
+    if [ $? -eq 0 ]; then
+        success "Instance '$name' deleted"
+        log "Deleted instance: $name"
+    else
+        fail "Failed to delete instance"
+    fi
+}
+
+# Show status
+show_status() {
+    echo "========================================  "
+    echo "Ghost Cloud Status"
+    echo "========================================"
+    echo "Environment: $CURRENT_ENV"
+    echo "Terraform: $(terraform version -json 2>/dev/null | jq -r '.terraform_version // "not found"')"
+    echo ""
+   
+    if systemctl is-active --quiet libvirtd; then
+        success "Libvirt: Running"
+    else
+        error "Libvirt: Not running"
+    fi
+    
+    echo ""
+    list_instances
+}
+
+# Inject SSH key into VM
+inject_key() {
+    local name=$1
+    
+    if [ -z "$name" ]; then
+        fail "Instance name required. Usage: ghost inject-key <name>"
+    fi
+    
+    # Check if VM exists
+    if ! virsh dominfo "$name" &>/dev/null; then
+        echo "❌ Instance '$name' not found"
+        echo ""
+        echo "Available instances:"
+        list_instances
+        exit 1
+    fi
+    
+    echo "🔐 Injecting SSH key into: $name"
+    "$SCRIPT_DIR/scripts/maintenance/inject-ssh-key.sh" "$name"
+}
+
+# Start instance
+start_instance() {
+    local name=$1
+    if [ -z "$name" ]; then fail "Instance name required"; fi
+    virsh start "$name" && success "Instance '$name' started"
+}
+
+# Stop instance
+stop_instance() {
+    local name=$1
+    if [ -z "$name" ]; then fail "Instance name required"; fi
+    virsh destroy "$name" && success "Instance '$name' stopped"
+}
+
+# Main command dispatcher
+case "$1" in
+    ""|help|--help|-h)
+        show_help
+        ;;
+    version|--version|-v)
+        show_version
+        ;;
+    env)
+        switch_env "$2"
+        ;;
+    flavors)
+        list_flavors
+        ;;
+    templates)
+        list_templates
+        ;;
+    create)
+        shift
+        create_instance "$@"
+        ;;
+    list|ls)
+        list_instances
+        ;;
+    ssh)
+        ssh_instance "$2"
+        ;;
+    inject-key)
+        inject_key "$2"
+        ;;
+    start)
+        start_instance "$2"
+        ;;
+    stop)
+        stop_instance "$2"
+        ;;
+    delete|rm)
+        delete_instance "$2"
+        ;;
+    status)
+        show_status
+       ;;
+    *)
+        fail "Unknown command: $1. Run 'ghost help' for usage"
+        ;;
+esac
