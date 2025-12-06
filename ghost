@@ -246,7 +246,14 @@ create_instance() {
         -var-file="$json_file" \
         -auto-approve
     
-    if [ $? -eq 0 ]; then
+    local tf_exit_code=$?
+    
+    # Fix permissions on newly created files
+    if [ $tf_exit_code -eq 0 ]; then
+        fix_vm_permissions "$name"
+    fi
+    
+    if [ $tf_exit_code -eq 0 ]; then
         echo ""
         success "Instance '$name' created successfully!"
         
@@ -381,6 +388,20 @@ delete_instance() {
         log "Deleted instance: $name"
     else
         fail "Failed to delete instance"
+    fi
+}
+
+# Fix permissions on newly created VM images
+fix_vm_permissions() {
+    local name=$1
+    
+    # Fix ownership of VM disk files created by Terraform
+    if [ -f "/var/lib/libvirt/images/${name}-root.qcow2" ]; then
+        sudo chown libvirt-qemu:kvm "/var/lib/libvirt/images/${name}-root.qcow2" 2>/dev/null || true
+    fi
+    
+    if [ -f "/var/lib/libvirt/images/${name}-cloudinit.iso" ]; then
+        sudo chown libvirt-qemu:kvm "/var/lib/libvirt/images/${name}-cloudinit.iso" 2>/dev/null || true
     fi
 }
 
